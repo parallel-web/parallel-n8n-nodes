@@ -221,6 +221,34 @@ test('a typed saved array item can reference an unconstrained boolean definition
 	assert.deepEqual(result[0].json.basis, [{ ...basis[0], field: '0' }]);
 });
 
+test('a saved array can mix a typed boolean reference, a regular reference and literal reference data', async () => {
+	const label = { type: 'string', enum: ['Expected', 'Different'] };
+	const literal = { label: 'Expected', $ref: '#/items/properties/label' };
+	const schema = {
+		type: 'array',
+		$defs: { Any: true, Label: label },
+		items: {
+			type: 'object',
+			$ref: '#/$defs/Any',
+			properties: { label: { $ref: '#/$defs/Label' }, $ref: { type: 'string' } },
+			required: ['label', '$ref'],
+			const: literal,
+		},
+	};
+	const [result] = await executeWebChat([savedJsonOutput(schema)], async (_, { body }) => {
+		const prepared = body.text.format.schema;
+		const item = prepared.properties.value.items;
+		assert.equal(item.type, 'object');
+		assert.equal(item.$ref, undefined);
+		assert.deepEqual(item.const, literal);
+		assert.deepEqual(prepared.properties.value.$defs, { Label: label });
+		assert.deepEqual(prepared.$defs, { saved0: label });
+		assert.equal(item.properties.label.$ref, '#/$defs/saved0');
+		return researchResponse(JSON.stringify({ value: [literal] }));
+	});
+	assert.deepEqual(JSON.parse(result[0].json.choices[0].message.content), [literal]);
+});
+
 test('boolean reference reduction keeps false definitions and reference data untouched', async () => {
 	const arraySchemas = [
 		{ type: 'array', $defs: { item: false }, items: { type: 'string', $ref: '#/$defs/item' } },
@@ -239,6 +267,11 @@ test('boolean reference reduction keeps false definitions and reference data unt
 			type: 'array',
 			$defs: { item: true },
 			items: { type: 'object', $ref: '#/$defs/item', const: { $ref: '#/$defs/item' } },
+		},
+		{
+			type: 'array',
+			$defs: { item: true },
+			items: { type: 'object', $ref: '#/$defs/item', const: { $ref: '#/$defs' } },
 		},
 	];
 	for (const schema of arraySchemas) {

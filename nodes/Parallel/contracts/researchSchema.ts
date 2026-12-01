@@ -71,6 +71,16 @@ const modernDrafts = new Set([
 ]);
 const referenceScopeKeywords = new Set(['$schema', '$id', '$dynamicRef', '$recursiveRef']);
 
+function localReferencePointer(ref: string): string | undefined {
+	if (!ref.startsWith('#/')) return undefined;
+	try {
+		return decodeURIComponent(ref.slice(1));
+	} catch {
+		// A malformed reference has to remain visible to the API.
+		return undefined;
+	}
+}
+
 function inlineTrueDefinitions(root: IDataObject, dialect: unknown): boolean {
 	if (
 		dialect !== undefined &&
@@ -78,7 +88,7 @@ function inlineTrueDefinitions(root: IDataObject, dialect: unknown): boolean {
 	) {
 		return false;
 	}
-	type Definition = { container: string; entries: IDataObject; name: string };
+	type Definition = { container: string; entries: IDataObject; name: string; pointer: string };
 	const definitions = new Map<string, Definition>();
 	for (const container of ['$defs', 'definitions']) {
 		const entries = root[container];
@@ -86,7 +96,7 @@ function inlineTrueDefinitions(root: IDataObject, dialect: unknown): boolean {
 		for (const [name, value] of Object.entries(entries)) {
 			if (value !== true) continue;
 			const pointer = childPointer(childPointer('', container), name);
-			definitions.set(pointer, { container, entries, name });
+			definitions.set(pointer, { container, entries, name, pointer });
 		}
 	}
 	if (!definitions.size) return false;
@@ -94,28 +104,41 @@ function inlineTrueDefinitions(root: IDataObject, dialect: unknown): boolean {
 	const uses = new Map<IDataObject, Definition>();
 	visitSchemas(root, '', undefined, (node) => {
 		const ref = node.$ref;
-		if (!hasOwn(node, 'type') || typeof ref !== 'string' || !ref.startsWith('#/')) return;
-		try {
-			const definition = definitions.get(decodeURIComponent(ref.slice(1)));
-			if (definition) uses.set(node, definition);
-		} catch {
-			// A malformed reference has to remain visible to the API.
-		}
+		if (!hasOwn(node, 'type') || typeof ref !== 'string') return;
+		const pointer = localReferencePointer(ref);
+		const definition = pointer === undefined ? undefined : definitions.get(pointer);
+		if (definition) uses.set(node, definition);
 	});
-	function hasOnlyKnownReferences(value: unknown): boolean {
-		if (Array.isArray(value)) return value.every(hasOnlyKnownReferences);
+	if (!uses.size) return false;
+	const removableDefinitions = new Set(uses.values());
+
+	function canRemoveDefinitions(value: unknown): boolean {
+		if (Array.isArray(value)) return value.every(canRemoveDefinitions);
 		if (!isSchemaObject(value)) return true;
 		return Object.entries(value).every(([key, child]) => {
-			if (typeof child === 'string' && key === '$ref') return uses.has(value);
 			if (typeof child === 'string' && referenceScopeKeywords.has(key)) return false;
-			return hasOnlyKnownReferences(child);
+			if (typeof child !== 'string' || key !== '$ref') return canRemoveDefinitions(child);
+			if (uses.has(value)) return true;
+			const pointer = localReferencePointer(child);
+			if (pointer === undefined) return false;
+			for (const { pointer: target } of removableDefinitions) {
+				if (
+					pointer === target ||
+					target.startsWith(`${pointer}/`) ||
+					pointer.startsWith(`${target}/`)
+				) {
+					return false;
+				}
+			}
+			return true;
 		});
 	}
+
 	// A true definition adds no constraint when $ref has an evaluated type sibling.
 	// Remove it only when no other reference, including one in literal data, can observe it.
-	if (!uses.size || !hasOnlyKnownReferences(root)) return false;
+	if (!canRemoveDefinitions(root)) return false;
 	for (const node of uses.keys()) delete node.$ref;
-	for (const { container, entries, name } of new Set(uses.values())) {
+	for (const { container, entries, name } of removableDefinitions) {
 		delete entries[name];
 		if (Object.keys(entries).length === 0) delete root[container];
 	}
