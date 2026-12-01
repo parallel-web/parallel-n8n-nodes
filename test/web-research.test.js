@@ -399,6 +399,91 @@ test('valid Research object schemas and their value field are passed through', a
 	assert.deepEqual(result[0].json.basis, objectBasis);
 });
 
+test('saved object references with escaped names keep their definitions and literal data', async () => {
+	const slash = '#/$defs/slash~1name';
+	const literal = { $ref: slash };
+	const target = (value) => ({ type: 'string', enum: [value] });
+	const saved = {
+		type: 'object',
+		properties: {
+			slash: { $ref: slash, description: 'A slash in the definition name' },
+			tilde: { $ref: '#/$defs/tilde~0name', description: 'A tilde in the definition name' },
+			encoded: { $ref: '#/$defs/encoded%20name', description: 'A URI-encoded name' },
+			simple: { $ref: '#/$defs/Simple' },
+			literal: {
+				type: 'object',
+				properties: { $ref: { type: 'string' } },
+				required: ['$ref'],
+				const: literal,
+			},
+		},
+		$defs: {
+			'slash/name': target('slash'),
+			'tilde~name': target('tilde'),
+			'encoded name': target('encoded'),
+			Simple: target('simple'),
+		},
+	};
+	const content = JSON.stringify({
+		slash: 'slash',
+		tilde: 'tilde',
+		encoded: 'encoded',
+		simple: 'simple',
+		literal,
+	});
+	const [result] = await executeWebChat([savedJsonOutput(saved)], async (_, { body }) => {
+		const prepared = body.text.format.schema;
+		assert.deepEqual(prepared.properties.slash, {
+			...saved.properties.slash,
+			$ref: '#/$defs/saved0',
+		});
+		assert.deepEqual(prepared.properties.tilde, {
+			...saved.properties.tilde,
+			$ref: '#/$defs/saved1',
+		});
+		assert.deepEqual(prepared.properties.encoded, {
+			...saved.properties.encoded,
+			$ref: '#/$defs/saved2',
+		});
+		assert.deepEqual(prepared.properties.simple, saved.properties.simple);
+		assert.deepEqual(prepared.properties.literal, saved.properties.literal);
+		assert.deepEqual(prepared.$defs, {
+			...saved.$defs,
+			saved0: saved.$defs['slash/name'],
+			saved1: saved.$defs['tilde~name'],
+			saved2: saved.$defs['encoded name'],
+		});
+		return researchResponse(content);
+	});
+	assert.equal(result[0].json.choices[0].message.content, content);
+});
+
+test('a saved object reference to the root produces a serializable recursive schema', async () => {
+	const saved = {
+		type: 'object',
+		properties: {
+			name: { type: 'string', enum: ['root', 'leaf'] },
+			children: { type: 'array', items: { $ref: '#' } },
+		},
+		required: ['name', 'children'],
+		additionalProperties: false,
+	};
+	const content = '{"name":"root","children":[{"name":"leaf","children":[]}]}';
+	const [result] = await executeWebChat([savedJsonOutput(saved)], async (_, { body }) => {
+		const prepared = JSON.parse(JSON.stringify(body)).text.format.schema;
+		const recursive = {
+			...saved,
+			properties: {
+				...saved.properties,
+				children: { type: 'array', items: { $ref: '#/$defs/saved0' } },
+			},
+		};
+		assert.deepEqual(prepared, { ...recursive, $defs: { saved0: recursive } });
+		return researchResponse(content);
+	});
+	assert.equal(result[0].json.choices[0].message.content, content);
+});
+
 test('saved array pointers can target schemas stored under extension keywords', async () => {
 	const saved = {
 		type: 'array',

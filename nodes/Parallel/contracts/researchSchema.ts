@@ -243,8 +243,9 @@ function relocateReferences(
 			if (!located) continue;
 			visitSchemas(located.node, target, located.resource, register);
 		}
-		// Provider formatting can drop intermediate keywords below a hoisted definition.
-		if (keepRootPointers && resource === base && /^\/\$defs\/[^/]*$/.test(fragment)) continue;
+		// Strict preflight cannot decode escaped pointers when a $ref has siblings.
+		const plainRootPointer = ref === `#${fragment}` && /^\/\$defs\/[^/~]*$/.test(fragment);
+		if (keepRootPointers && resource === base && plainRootPointer) continue;
 		let name = refNames.get(target);
 		if (!name) {
 			do {
@@ -273,10 +274,13 @@ export function prepareResearchSchema(schema: IDataObject, wrap: boolean): IData
 	if (!wrap) {
 		if (!hasRelocatedReferences && !reduced) return schema;
 		if ($schema !== undefined) root.$schema = $schema;
-		if (hasRelocatedReferences) {
-			root.$defs = { ...(isSchemaObject(root.$defs) ? root.$defs : {}), ...definitions };
-		}
-		return root;
+		if (!hasRelocatedReferences) return root;
+		// A definition may point to the original root. Keep the new definitions off
+		// that object so the serialized schema has references instead of a cycle.
+		return {
+			...root,
+			$defs: { ...(isSchemaObject(root.$defs) ? root.$defs : {}), ...definitions },
+		};
 	}
 
 	const envelope: IDataObject = {
