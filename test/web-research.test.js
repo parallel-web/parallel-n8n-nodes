@@ -203,6 +203,52 @@ test('a saved array schema still produces an array JSON string and usable basis 
 	assert.deepEqual(output.basis, [basis[0], { ...basis[0], field: '1' }]);
 });
 
+test('a typed saved array item can reference an unconstrained boolean definition', async () => {
+	const itemSchema = { type: 'string', enum: ['Example answer'] };
+	const arraySchema = {
+		type: 'array',
+		$defs: { 'any/value': true },
+		items: { ...itemSchema, $ref: '#/$defs/any~1value' },
+	};
+	const [result] = await executeWebChat([savedJsonOutput(arraySchema)], async (_, { body }) => {
+		assert.deepEqual(body.text.format.schema.properties.value, {
+			type: 'array',
+			items: itemSchema,
+		});
+		return researchResponse('{"value":["Example answer"]}', [{ ...basis[0], field: 'value.0' }]);
+	});
+	assert.deepEqual(JSON.parse(result[0].json.choices[0].message.content), ['Example answer']);
+	assert.deepEqual(result[0].json.basis, [{ ...basis[0], field: '0' }]);
+});
+
+test('boolean reference reduction keeps false definitions and reference data untouched', async () => {
+	const arraySchemas = [
+		{ type: 'array', $defs: { item: false }, items: { type: 'string', $ref: '#/$defs/item' } },
+		{
+			type: 'array',
+			$defs: { 'item%20name': true, 'item name': false },
+			items: { type: 'string', $ref: '#/$defs/item%20name' },
+		},
+		{
+			$schema: 'http://json-schema.org/draft-07/schema#',
+			type: 'array',
+			definitions: { item: true },
+			items: { type: 'string', $ref: '#/definitions/item' },
+		},
+		{
+			type: 'array',
+			$defs: { item: true },
+			items: { type: 'object', $ref: '#/$defs/item', const: { $ref: '#/$defs/item' } },
+		},
+	];
+	for (const schema of arraySchemas) {
+		await executeWebChat([savedJsonOutput(schema)], async (_, { body }) => {
+			assert.deepEqual(body.text.format.schema.properties.value, schema);
+			return researchResponse('{"value":[]}');
+		});
+	}
+});
+
 test('wrapped schemas keep nested pointer targets and preserve JSON tokens on return', async () => {
 	const arraySchema = {
 		type: 'array',

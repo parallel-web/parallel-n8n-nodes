@@ -65,6 +65,63 @@ function visitSchemas<Scope>(
 	}
 }
 
+const modernDrafts = new Set([
+	'https://json-schema.org/draft/2019-09/schema',
+	'https://json-schema.org/draft/2020-12/schema',
+]);
+const referenceScopeKeywords = new Set(['$schema', '$id', '$dynamicRef', '$recursiveRef']);
+
+function inlineTrueDefinitions(root: IDataObject, dialect: unknown): boolean {
+	if (
+		dialect !== undefined &&
+		(typeof dialect !== 'string' || !modernDrafts.has(dialect.replace(/#$/, '')))
+	) {
+		return false;
+	}
+	type Definition = { container: string; entries: IDataObject; name: string };
+	const definitions = new Map<string, Definition>();
+	for (const container of ['$defs', 'definitions']) {
+		const entries = root[container];
+		if (!isSchemaObject(entries)) continue;
+		for (const [name, value] of Object.entries(entries)) {
+			if (value !== true) continue;
+			const pointer = childPointer(childPointer('', container), name);
+			definitions.set(pointer, { container, entries, name });
+		}
+	}
+	if (!definitions.size) return false;
+
+	const uses = new Map<IDataObject, Definition>();
+	visitSchemas(root, '', undefined, (node) => {
+		const ref = node.$ref;
+		if (!hasOwn(node, 'type') || typeof ref !== 'string' || !ref.startsWith('#/')) return;
+		try {
+			const definition = definitions.get(decodeURIComponent(ref.slice(1)));
+			if (definition) uses.set(node, definition);
+		} catch {
+			// A malformed reference has to remain visible to the API.
+		}
+	});
+	function hasOnlyKnownReferences(value: unknown): boolean {
+		if (Array.isArray(value)) return value.every(hasOnlyKnownReferences);
+		if (!isSchemaObject(value)) return true;
+		return Object.entries(value).every(([key, child]) => {
+			if (typeof child === 'string' && key === '$ref') return uses.has(value);
+			if (typeof child === 'string' && referenceScopeKeywords.has(key)) return false;
+			return hasOnlyKnownReferences(child);
+		});
+	}
+	// A true definition adds no constraint when $ref has an evaluated type sibling.
+	// Remove it only when no other reference, including one in literal data, can observe it.
+	if (!uses.size || !hasOnlyKnownReferences(root)) return false;
+	for (const node of uses.keys()) delete node.$ref;
+	for (const { container, entries, name } of new Set(uses.values())) {
+		delete entries[name];
+		if (Object.keys(entries).length === 0) delete root[container];
+	}
+	return true;
+}
+
 function resolveUri(id: string, base: string): URL | undefined {
 	try {
 		return new URL(id, base);
@@ -181,6 +238,7 @@ function relocateReferences(
 export function prepareResearchSchema(schema: IDataObject, wrap: boolean): IDataObject {
 	const { $schema, ...root } = structuredClone(schema);
 	const idKey = typeof $schema === 'string' && $schema.includes('/draft-04/') ? 'id' : '$id';
+	const reduced = wrap && inlineTrueDefinitions(root, $schema);
 	// Research hoists only root $defs when it combines the answer and citation schemas.
 	// Keep pointer targets there so they survive that second wrapping step.
 	const definitions = relocateReferences(root, idKey, !wrap);
@@ -196,7 +254,7 @@ export function prepareResearchSchema(schema: IDataObject, wrap: boolean): IData
 
 	const envelope: IDataObject = {
 		type: 'object',
-		properties: { [researchValueKey]: hasRelocatedReferences ? root : schema },
+		properties: { [researchValueKey]: hasRelocatedReferences || reduced ? root : schema },
 		required: [researchValueKey],
 		additionalProperties: false,
 	};
