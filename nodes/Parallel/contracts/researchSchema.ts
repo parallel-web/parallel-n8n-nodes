@@ -101,42 +101,46 @@ function inlineTrueDefinitions(root: IDataObject, dialect: unknown): boolean {
 	}
 	if (!definitions.size) return false;
 
+	const schemas = new Set<IDataObject>();
+	function collectSchema(node: IDataObject): void {
+		schemas.add(node);
+	}
+	visitSchemas(root, '', undefined, collectSchema);
 	const uses = new Map<IDataObject, Definition>();
-	visitSchemas(root, '', undefined, (node) => {
+	for (const node of schemas) {
 		const ref = node.$ref;
-		if (!hasOwn(node, 'type') || typeof ref !== 'string') return;
+		if (!hasOwn(node, 'type') || typeof ref !== 'string') continue;
 		const pointer = localReferencePointer(ref);
 		const definition = pointer === undefined ? undefined : definitions.get(pointer);
 		if (definition) uses.set(node, definition);
-	});
+	}
 	if (!uses.size) return false;
 	const removableDefinitions = new Set(uses.values());
 
-	function canRemoveDefinitions(value: unknown): boolean {
-		if (Array.isArray(value)) return value.every(canRemoveDefinitions);
-		if (!isSchemaObject(value)) return true;
-		return Object.entries(value).every(([key, child]) => {
-			if (typeof child === 'string' && referenceScopeKeywords.has(key)) return false;
-			if (typeof child !== 'string' || key !== '$ref') return canRemoveDefinitions(child);
-			if (uses.has(value)) return true;
-			const pointer = localReferencePointer(child);
-			if (pointer === undefined) return false;
-			for (const { pointer: target } of removableDefinitions) {
-				if (
-					pointer === target ||
-					target.startsWith(`${pointer}/`) ||
-					pointer.startsWith(`${target}/`)
-				) {
-					return false;
-				}
+	// A true definition adds no constraint alongside an evaluated type. Only
+	// schema positions can reference it, including targets under extension keys.
+	for (const node of schemas) {
+		for (const keyword of referenceScopeKeywords) {
+			if (typeof node[keyword] === 'string') return false;
+		}
+		if (typeof node.$ref !== 'string' || uses.has(node)) continue;
+		const pointer = localReferencePointer(node.$ref);
+		if (pointer === undefined) return false;
+		for (const { pointer: target } of removableDefinitions) {
+			if (
+				pointer === target ||
+				target.startsWith(`${pointer}/`) ||
+				pointer.startsWith(`${target}/`)
+			) {
+				return false;
 			}
-			return true;
-		});
+		}
+		const target = findPointerTarget(root, pointer);
+		if (target && !schemas.has(target.node)) {
+			visitSchemas(target.node, pointer, undefined, collectSchema);
+		}
 	}
 
-	// A true definition adds no constraint when $ref has an evaluated type sibling.
-	// Remove it only when no other reference, including one in literal data, can observe it.
-	if (!canRemoveDefinitions(root)) return false;
 	for (const node of uses.keys()) delete node.$ref;
 	for (const { container, entries, name } of removableDefinitions) {
 		delete entries[name];
@@ -161,8 +165,8 @@ interface LocatedSchema {
 function findPointerTarget(
 	root: IDataObject,
 	pointer: string,
-	resource: string,
-	schemas: ReadonlyMap<string, LocatedSchema>,
+	resource = '',
+	schemas?: ReadonlyMap<string, LocatedSchema>,
 ): LocatedSchema | undefined {
 	let value: unknown = root;
 	let path = '';
@@ -171,7 +175,7 @@ function findPointerTarget(
 		if (Array.isArray(value) && /^(0|[1-9]\d*)$/.test(key)) value = value[Number(key)];
 		else if (isSchemaObject(value) && hasOwn(value, key)) value = value[key];
 		else return undefined;
-		resource = schemas.get(path)?.resource ?? resource;
+		resource = schemas?.get(path)?.resource ?? resource;
 		path += `/${token}`;
 	}
 	return isSchemaObject(value) ? { node: value, resource } : undefined;
@@ -261,18 +265,18 @@ function relocateReferences(
 export function prepareResearchSchema(schema: IDataObject, wrap: boolean): IDataObject {
 	const { $schema, ...root } = structuredClone(schema);
 	const idKey = typeof $schema === 'string' && $schema.includes('/draft-04/') ? 'id' : '$id';
-	const reduced = wrap && inlineTrueDefinitions(root, $schema);
+	const reduced = inlineTrueDefinitions(root, $schema);
 	// Research hoists only root $defs when it combines the answer and citation schemas.
 	// Keep pointer targets there so they survive that second wrapping step.
 	const definitions = relocateReferences(root, idKey, !wrap);
 	const hasRelocatedReferences = Object.keys(definitions).length > 0;
 	if (!wrap) {
-		if (!hasRelocatedReferences) return schema;
+		if (!hasRelocatedReferences && !reduced) return schema;
 		if ($schema !== undefined) root.$schema = $schema;
-		return {
-			...root,
-			$defs: { ...(isSchemaObject(root.$defs) ? root.$defs : {}), ...definitions },
-		};
+		if (hasRelocatedReferences) {
+			root.$defs = { ...(isSchemaObject(root.$defs) ? root.$defs : {}), ...definitions };
+		}
+		return root;
 	}
 
 	const envelope: IDataObject = {
