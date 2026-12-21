@@ -6,6 +6,7 @@ const {
 	buildMonitorCreateRequest,
 	buildMonitorEventsQuery,
 	buildMonitorUpdateRequest,
+	buildFetchRequest,
 	buildSearchRequest,
 } = require('../dist/nodes/Parallel/contracts/requests.js');
 
@@ -105,5 +106,43 @@ test('Monitor event query uses GA cursor fields', () => {
 			limit: 25,
 			include_completions: true,
 		},
+	);
+});
+
+test('Fetch preserves URL commas and shares search context across pages', () => {
+	assert.deepEqual(
+		buildFetchRequest({
+			urls: ' https://example.com/a,b\r\n\nhttps://example.com/c ',
+			objective: ' Identify dates ',
+			searchQueries: 'launch date, release notes',
+			sessionId: ' session_example ',
+		}),
+		{
+			urls: ['https://example.com/a,b', 'https://example.com/c'],
+			mode: 'fast',
+			objective: 'Identify dates',
+			search_queries: ['launch date', 'release notes'],
+			session_id: 'session_example',
+		},
+	);
+});
+
+test('Fetch omits empty options and checks request limits', () => {
+	assert.deepEqual(
+		buildFetchRequest({ urls: 'https://example.com', objective: ' ', sessionId: '' }),
+		{ urls: ['https://example.com'], mode: 'fast' },
+	);
+	for (const urls of [
+		'',
+		'https://',
+		'file:///tmp/page',
+		'https://a.test https://b.test',
+		'https://a.test\n'.repeat(21),
+	]) {
+		assert.throws(() => buildFetchRequest({ urls }), /URL/);
+	}
+	assert.throws(
+		() => buildFetchRequest({ urls: 'https://example.com', searchQueries: 'a,b,c,d,e,f' }),
+		/5 search queries/,
 	);
 });

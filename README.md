@@ -22,10 +22,15 @@ The regular node supports:
 
 - **Task:** synchronous and asynchronous Task Runs, Task Run status, and completed Task Run result retrieval.
 - **Search:** GA `/v1/search` with Turbo, Fast, Basic, and Advanced modes, required query handling, result budgets, and domain policy.
+- **Web Fetch:** Read up to 20 URLs with `/v1/extract` in Fast mode. Supply an objective or search queries to focus the excerpts.
 - **Chat:** OpenAI-compatible chat completions using Speed, Lite, Base, or Core.
 - **Monitor:** event-stream and snapshot creation, retrieval, listing, update, cancellation, immediate triggering, and cursor-paginated events.
 
 Current Task processors include Lite, Base, Core, Core 2x, Pro, Ultra, Ultra 2x, Ultra 4x, Ultra 8x, and their documented fast variants.
+
+### Read a Web Search result
+
+Connect **Web Search** to **Task → Web Fetch**. Map **URLs** to `{{ $json.results[0].url }}` and **Session ID** to `{{ $json.session_id }}`. For multiple pages, use `{{ $json.results.slice(0, 3).map(r => r.url).join('\n') }}`. Check `errors` alongside `results` when a page fails.
 
 ### Parallel Task Run Completion Trigger
 

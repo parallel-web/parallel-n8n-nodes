@@ -89,6 +89,34 @@ export function buildSearchRequest(input: SearchRequestInput): IDataObject {
 	return body;
 }
 
+export interface FetchRequestInput {
+	urls: string;
+	objective?: string;
+	searchQueries?: string;
+	sessionId?: string;
+}
+
+export function buildFetchRequest(input: FetchRequestInput): IDataObject {
+	// Commas are valid URL characters. Keep each line intact.
+	const urls = input.urls
+		.split(/\r?\n/)
+		.map((url) => url.trim())
+		.filter(Boolean);
+	if (!urls.length || urls.length > 20) throw new Error('Provide 1 to 20 URLs, one per line.');
+	for (const url of urls) {
+		if (!/^https?:\/\//i.test(url) || /\s/.test(url) || !URL.canParse(url)) {
+			throw new Error('Provide a valid HTTP or HTTPS URL on each line.');
+		}
+	}
+	const body: IDataObject = { urls, mode: 'fast' };
+	const queries = splitCommaSeparated(input.searchQueries);
+	if (queries.length > 5) throw new Error('Provide up to 5 search queries.');
+	if (queries.length) body.search_queries = queries;
+	if (input.objective?.trim()) body.objective = input.objective.trim();
+	if (input.sessionId?.trim()) body.session_id = input.sessionId.trim();
+	return body;
+}
+
 export interface MonitorCreateInput {
 	type: MonitorType;
 	frequency: string;
