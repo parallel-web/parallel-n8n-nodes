@@ -1,6 +1,7 @@
 import * as webEnrichment from './webEnrichment.operation';
 import * as asyncWebEnrichment from './asyncWebEnrichment.operation';
 import * as webSearch from './webSearch.operation';
+import * as webFetch from './webFetch.operation';
 import * as webChat from './webChat.operation';
 import * as createMonitor from './createMonitor.operation';
 import * as getMonitor from './getMonitor.operation';
@@ -17,6 +18,7 @@ export const operations = {
 	webEnrichment,
 	asyncWebEnrichment,
 	webSearch,
+	webFetch,
 	webChat,
 	createMonitor,
 	getMonitor,
@@ -35,6 +37,7 @@ export const operationDescriptions = [
 	webEnrichment.description,
 	asyncWebEnrichment.description,
 	webSearch.description,
+	webFetch.description,
 	webChat.description,
 	getTaskRun.description,
 	getTaskRunResult.description,

@@ -526,6 +526,49 @@ export class Parallel implements INodeType {
 					},
 				],
 			},
+			// WEB FETCH FIELDS
+			{
+				displayName: 'URLs',
+				name: 'fetchUrls',
+				type: 'string',
+				required: true,
+				typeOptions: { rows: 3 },
+				displayOptions: { show: { resource: ['task'], operation: ['webFetch'] } },
+				default: '',
+				placeholder: 'https://example.com/article',
+				description: 'Up to 20 public web pages or PDFs, one URL per line',
+			},
+			{
+				displayName: 'Additional Fields',
+				name: 'fetchAdditionalFields',
+				type: 'collection',
+				placeholder: 'Add Field',
+				displayOptions: { show: { resource: ['task'], operation: ['webFetch'] } },
+				default: {},
+				options: [
+					{
+						displayName: 'Objective',
+						name: 'objective',
+						type: 'string',
+						default: '',
+						description: 'What to look for when selecting excerpts from the pages',
+					},
+					{
+						displayName: 'Search Queries',
+						name: 'searchQueries',
+						type: 'string',
+						default: '',
+						description: 'Up to five comma-separated queries to focus the excerpts',
+					},
+					{
+						displayName: 'Session ID',
+						name: 'sessionId',
+						type: 'string',
+						default: '',
+						description: 'Reuse the session ID from a related Web Search',
+					},
+				],
+			},
 			// WEB CHAT FIELDS
 			{
 				displayName: 'Model',
@@ -1237,6 +1280,9 @@ export class Parallel implements INodeType {
 							break;
 						case 'webSearch':
 							result = await operations.webSearch.execute(this, i);
+							break;
+						case 'webFetch':
+							result = await operations.webFetch.execute(this, i);
 							break;
 						case 'webChat':
 							result = await operations.webChat.execute(this, i);
